@@ -2,6 +2,15 @@
 
 A sleek, translucent Windows desktop widget built with **PyQt6**, **SQLite**, **APScheduler**, and **winotify** for tracking multi-day goals, daily milestones, and scheduled reminders.
 
+## Download (Windows)
+
+Want to try it without installing Python? Download the standalone Windows executable from GitHub Releases:
+
+- **[Download TaskWidget.exe (Latest Release)](https://github.com/SohamMistry01/Task-Widget/releases/latest/download/TaskWidget.exe)**
+- [Browse all releases](https://github.com/SohamMistry01/Task-Widget/releases/latest)
+
+> **First launch note:** Because the `.exe` is unsigned, Windows SmartScreen may show a warning—click **More info → Run anyway** if you trust the source. Your goals and settings are saved in a `data/tasks.db` folder created next to `TaskWidget.exe`.
+
 ---
 
 ## Features
@@ -37,6 +46,9 @@ A sleek, translucent Windows desktop widget built with **PyQt6**, **SQLite**, **
 
 ```text
 Task-Widget/
+├── .github/
+│   └── workflows/
+│       └── release.yml                  # Auto-builds & publishes TaskWidget.exe on v* tags
 ├── app/
 │   ├── __init__.py
 │   ├── config.py                        # App metadata, paths, UI/reminder defaults, status constants
@@ -96,8 +108,6 @@ python -m venv venv
 ```
 *(If you use standard `venv`, update `venv\pythonw.exe` to `venv\Scripts\pythonw.exe` in `run_widget.vbs` and `start_widget.bat`.)*
 
-> **Note on `requirements.txt`:** Dependencies are currently listed with single `=` (e.g., `PyQt6=6.12.0`). `pip install -r requirements.txt` requires `==` pins (e.g., `PyQt6==6.12.0`).
-
 ---
 
 ## Running & Bundling
@@ -118,15 +128,22 @@ python -m venv venv
 3. Point the shortcut target to `<path-to-repo>\run_widget.vbs`.
 
 ### Build a Standalone Executable (PyInstaller)
-Using the included spec file:
+Using the included single-file spec:
 ```powershell
-.\venv\python.exe -m PyInstaller TaskWidget.spec
+.\venv\python.exe -m PyInstaller --noconfirm TaskWidget.spec
 ```
 Or from scratch:
 ```powershell
-.\venv\python.exe -m PyInstaller --noconsole --name "TaskWidget" --windowed main.py
+.\venv\python.exe -m PyInstaller --onefile --noconsole --name "TaskWidget" main.py
 ```
-The compiled app is output to `dist/TaskWidget/TaskWidget.exe`.
+The compiled standalone executable is output to `dist/TaskWidget.exe`.
+
+### Publish a Downloadable Release on GitHub
+Pushing a version tag (e.g., `v1.0.0`) automatically triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build `TaskWidget.exe` and attach it to a GitHub Release so the download link above stays up to date:
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
 
 ---
 
