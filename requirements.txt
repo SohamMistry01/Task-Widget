@@ -1,0 +1,10 @@
+# GUI & Desktop Widget Framework
+PyQt6=6.12.0
+
+# Windows 11 Native Toast Notifications (Action Center)
+winotify=1.1.0
+
+# Background Job & Reminder Scheduling (for daily reminder alerts at specific times)
+APScheduler=3.11.3
+
+pyinstaller=6.22.3
