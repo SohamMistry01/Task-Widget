@@ -17,6 +17,8 @@ from PyQt6.QtWidgets import (
     QSystemTrayIcon,
     QMenu,
     QMessageBox,
+    QTabBar,
+    QSizePolicy,
 )
 from PyQt6.QtGui import QColor, QIcon
 
@@ -60,6 +62,8 @@ class DesktopWidget(QWidget):
         self._drag_position: Optional[QPoint] = None
         self._is_maximized: bool = False
         self._normal_geometry: Optional[QRect] = None
+        self._updating_tabs: bool = False
+        self.all_projects: List[Project] = []
         self.active_project: Optional[Project] = None
 
         self._init_window_flags()
@@ -108,6 +112,11 @@ class DesktopWidget(QWidget):
         # 1. Custom Title / Drag Bar
         self.title_bar = self._create_title_bar()
         card_layout.addWidget(self.title_bar)
+
+        # 1b. Hint banner shown only in Restore Down view when multiple goals exist
+        self.multi_goal_hint = self._create_multi_goal_hint()
+        self.multi_goal_hint.setVisible(False)
+        card_layout.addWidget(self.multi_goal_hint)
 
         # 2. Today's Spotlight Card
         self.today_card = self._create_today_card()
@@ -158,10 +167,25 @@ class DesktopWidget(QWidget):
         lbl_icon.setStyleSheet("font-size: 14px;")
         self.lbl_header_title = QLabel("Task Widget")
         self.lbl_header_title.setObjectName("appTitle")
+        self.lbl_header_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_header_title.setMinimumWidth(0)
+
+        # Chrome-style goal tabs (visible only in maximized view)
+        self.goal_tab_bar = QTabBar()
+        self.goal_tab_bar.setObjectName("goalTabBar")
+        self.goal_tab_bar.setExpanding(False)
+        self.goal_tab_bar.setDrawBase(False)
+        self.goal_tab_bar.setUsesScrollButtons(True)
+        self.goal_tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
+        self.goal_tab_bar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.goal_tab_bar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.goal_tab_bar.setVisible(False)
+        self.goal_tab_bar.currentChanged.connect(self._on_goal_tab_changed)
 
         layout.addWidget(lbl_icon)
-        layout.addWidget(self.lbl_header_title)
-        layout.addStretch()
+        layout.addWidget(self.lbl_header_title, 1)
+        layout.addWidget(self.goal_tab_bar)
+        layout.addStretch(1)
 
         # Action Buttons
         self.btn_new = QPushButton("＋")
@@ -195,6 +219,26 @@ class DesktopWidget(QWidget):
         layout.addWidget(self.btn_maximize)
         layout.addWidget(self.btn_close)
 
+        return frame
+
+    def _create_multi_goal_hint(self) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("multiGoalHint")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(10, 5, 8, 5)
+        layout.setSpacing(6)
+
+        self.lbl_multi_goal_hint = QLabel("Multiple goals saved — maximize to switch.")
+        self.lbl_multi_goal_hint.setStyleSheet("font-size: 11px; color: #BFDBFE;")
+        self.lbl_multi_goal_hint.setWordWrap(True)
+
+        btn_go_max = QPushButton("🗖 Maximize")
+        btn_go_max.setProperty("class", "actionBtn")
+        btn_go_max.setStyleSheet("padding: 2px 8px; font-size: 10px;")
+        btn_go_max.clicked.connect(self.toggle_maximize)
+
+        layout.addWidget(self.lbl_multi_goal_hint, stretch=1)
+        layout.addWidget(btn_go_max)
         return frame
 
     def _create_today_card(self) -> QFrame:
@@ -307,6 +351,8 @@ class DesktopWidget(QWidget):
             w.style().polish(w)
             w.update()
 
+        self._update_goal_tabs_visibility()
+
     def _apply_maximized_geometry(self):
         screen = self.screen() or QApplication.primaryScreen()
         if screen:
@@ -338,6 +384,10 @@ class DesktopWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             pos_in_card = self.root_card.mapFrom(self, event.position().toPoint())
             if self.title_bar.geometry().contains(pos_in_card):
+                if self.goal_tab_bar.isVisible():
+                    pos_in_title = self.title_bar.mapFrom(self, event.position().toPoint())
+                    if self.goal_tab_bar.geometry().contains(pos_in_title):
+                        return
                 self.toggle_maximize()
                 event.accept()
                 return
@@ -381,11 +431,78 @@ class DesktopWidget(QWidget):
         except Exception:
             self.move(DEFAULT_POS_X, DEFAULT_POS_Y)
 
+    def _refresh_goal_tabs(self):
+        """Rebuilds the Chrome-style tab bar in creation order (oldest -> newest)."""
+        self._updating_tabs = True
+        try:
+            while self.goal_tab_bar.count() > 0:
+                self.goal_tab_bar.removeTab(0)
+
+            active_id = self.active_project.id if self.active_project else None
+            active_index = -1
+
+            for idx, proj in enumerate(self.all_projects):
+                tab_idx = self.goal_tab_bar.addTab(proj.title)
+                self.goal_tab_bar.setTabData(tab_idx, proj.id)
+                self.goal_tab_bar.setTabToolTip(
+                    tab_idx,
+                    f"{proj.title}\n{proj.start_date} → {proj.end_date} ({proj.total_days} days)",
+                )
+                if proj.id == active_id:
+                    active_index = tab_idx
+
+            if active_index >= 0:
+                self.goal_tab_bar.setCurrentIndex(active_index)
+        finally:
+            self._updating_tabs = False
+
+        self._update_goal_tabs_visibility()
+
+    def _update_goal_tabs_visibility(self):
+        """Shows goal tabs in maximized view; shows guidance banner in normal view."""
+        count = len(self.all_projects)
+        if self._is_maximized and count > 0:
+            self.goal_tab_bar.setVisible(True)
+            self.lbl_header_title.setVisible(False)
+            self.multi_goal_hint.setVisible(False)
+            self.lbl_header_title.setToolTip("")
+        else:
+            self.goal_tab_bar.setVisible(False)
+            self.lbl_header_title.setVisible(True)
+            show_hint = (not self._is_maximized) and count > 1
+            self.multi_goal_hint.setVisible(show_hint)
+            if show_hint:
+                self.lbl_multi_goal_hint.setText(
+                    f"{count} goals — maximize to switch tabs."
+                )
+                self.lbl_header_title.setToolTip(
+                    f"{count} goals available. Maximize window to switch between goal tabs."
+                )
+            else:
+                self.lbl_header_title.setToolTip("")
+
+    def _on_goal_tab_changed(self, index: int):
+        """Switches the active project when a user clicks a different goal tab."""
+        if self._updating_tabs or not self._is_maximized or index < 0:
+            return
+        project_id = self.goal_tab_bar.tabData(index)
+        if project_id is None:
+            return
+        if self.active_project and self.active_project.id == project_id:
+            return
+        self.db.set_active_project(project_id)
+        self.reload_data()
+
     # ---------------------------------------------------------
     # Data Loading & Rendering
     # ---------------------------------------------------------
     def reload_data(self):
         """Refreshes all project tasks, progress, and spotlight."""
+        # Sort oldest -> newest so new goals appear to the right of existing tabs
+        self.all_projects = sorted(
+            self.db.get_all_projects(),
+            key=lambda p: p.id or 0,
+        )
         self.active_project = self.db.get_active_project()
 
         # Clear timeline widgets
@@ -395,11 +512,13 @@ class DesktopWidget(QWidget):
                 item.widget().deleteLater()
 
         if not self.active_project or not self.active_project.id:
+            self._refresh_goal_tabs()
             self._render_empty_state()
             return
 
         self.lbl_header_title.setText(self.active_project.title)
         self.btn_edit_plan.setVisible(True)
+        self._refresh_goal_tabs()
 
         # Load metrics
         metrics = self.db.get_project_progress(self.active_project.id)

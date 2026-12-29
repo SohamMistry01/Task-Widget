@@ -46,6 +46,56 @@ QFrame#titleBar[isMaxView="true"] {{
     border-top-right-radius: 0px;
 }}
 
+/* Chrome-style Goal Tabs in Maximized Title Bar */
+QTabBar#goalTabBar {{
+    background-color: transparent;
+    border: none;
+    qproperty-drawBase: 0;
+}}
+QTabBar#goalTabBar::tab {{
+    background-color: rgba(255, 255, 255, 0.05);
+    color: {COLOR_TEXT_SECONDARY};
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 2px solid transparent;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 5px 14px;
+    margin-right: 4px;
+    min-width: 90px;
+    max-width: 240px;
+    font-size: 9pt;
+    font-weight: 500;
+}}
+QTabBar#goalTabBar::tab:hover {{
+    background-color: rgba(255, 255, 255, 0.11);
+    color: {COLOR_TEXT_PRIMARY};
+}}
+QTabBar#goalTabBar::tab:selected {{
+    background-color: rgba(45, 48, 58, 240);
+    color: {COLOR_TEXT_PRIMARY};
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-bottom: 2px solid {COLOR_ACCENT_BLUE};
+    font-weight: 600;
+}}
+QTabBar#goalTabBar QToolButton {{
+    background-color: rgba(255, 255, 255, 0.06);
+    color: {COLOR_TEXT_SECONDARY};
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 4px;
+    margin: 2px 1px;
+}}
+QTabBar#goalTabBar QToolButton:hover {{
+    background-color: rgba(255, 255, 255, 0.16);
+    color: {COLOR_TEXT_PRIMARY};
+}}
+
+/* Compact-view hint banner for switching goals */
+QFrame#multiGoalHint {{
+    background-color: rgba(0, 120, 212, 0.14);
+    border: 1px solid rgba(0, 120, 212, 0.35);
+    border-radius: 8px;
+}}
+
 QLabel#appTitle {{
     font-weight: 600;
     font-size: 10pt;
