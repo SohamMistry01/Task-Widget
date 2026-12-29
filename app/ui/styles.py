@@ -36,6 +36,16 @@ QFrame#titleBar {{
     border-top-right-radius: 18px;
 }}
 
+QWidget#widgetRoot[isMaxView="true"] {{
+    border-radius: 0px;
+    border: none;
+}}
+
+QFrame#titleBar[isMaxView="true"] {{
+    border-top-left-radius: 0px;
+    border-top-right-radius: 0px;
+}}
+
 QLabel#appTitle {{
     font-weight: 600;
     font-size: 10pt;

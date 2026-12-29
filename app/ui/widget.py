@@ -2,7 +2,7 @@
 
 from datetime import date
 from typing import Optional, List
-from PyQt6.QtCore import Qt, QPoint, pyqtSlot
+from PyQt6.QtCore import Qt, QPoint, QRect, pyqtSlot
 from PyQt6.QtWidgets import (
     QWidget,
     QDialog,
@@ -58,6 +58,8 @@ class DesktopWidget(QWidget):
         self.scheduler = scheduler
 
         self._drag_position: Optional[QPoint] = None
+        self._is_maximized: bool = False
+        self._normal_geometry: Optional[QRect] = None
         self.active_project: Optional[Project] = None
 
         self._init_window_flags()
@@ -78,24 +80,26 @@ class DesktopWidget(QWidget):
 
         self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.resize(DEFAULT_WIDGET_WIDTH, DEFAULT_WIDGET_HEIGHT)
+        if not self._is_maximized:
+            self.resize(DEFAULT_WIDGET_WIDTH, DEFAULT_WIDGET_HEIGHT)
 
     def _init_ui(self):
         # Outer layout to support rounded shadow margin
-        outer_layout = QVBoxLayout(self)
-        outer_layout.setContentsMargins(12, 12, 12, 12)
+        self.outer_layout = QVBoxLayout(self)
+        self.outer_layout.setContentsMargins(12, 12, 12, 12)
 
         # Root Card Container
         self.root_card = QFrame()
         self.root_card.setObjectName("widgetRoot")
+        self.root_card.setProperty("isMaxView", False)
         self.root_card.setStyleSheet(MAIN_WIDGET_STYLE)
 
         # Drop shadow effect
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(24)
-        shadow.setColor(QColor(0, 0, 0, 180))
-        shadow.setOffset(0, 6)
-        self.root_card.setGraphicsEffect(shadow)
+        self.shadow = QGraphicsDropShadowEffect(self)
+        self.shadow.setBlurRadius(24)
+        self.shadow.setColor(QColor(0, 0, 0, 180))
+        self.shadow.setOffset(0, 6)
+        self.root_card.setGraphicsEffect(self.shadow)
 
         card_layout = QVBoxLayout(self.root_card)
         card_layout.setContentsMargins(14, 12, 14, 14)
@@ -140,11 +144,12 @@ class DesktopWidget(QWidget):
         self.scroll_area.setWidget(self.timeline_container)
 
         card_layout.addWidget(self.scroll_area, stretch=1)
-        outer_layout.addWidget(self.root_card)
+        self.outer_layout.addWidget(self.root_card)
 
     def _create_title_bar(self) -> QFrame:
         frame = QFrame()
         frame.setObjectName("titleBar")
+        frame.setProperty("isMaxView", False)
         layout = QHBoxLayout(frame)
         layout.setContentsMargins(4, 2, 4, 6)
         layout.setSpacing(6)
@@ -174,6 +179,11 @@ class DesktopWidget(QWidget):
         self.btn_minimize.setToolTip("Minimize to Tray")
         self.btn_minimize.clicked.connect(self.hide)
 
+        self.btn_maximize = QPushButton("🗖")
+        self.btn_maximize.setProperty("class", "titleBtn")
+        self.btn_maximize.setToolTip("Maximize")
+        self.btn_maximize.clicked.connect(self.toggle_maximize)
+
         self.btn_close = QPushButton("✕")
         self.btn_close.setProperty("class", "titleBtn")
         self.btn_close.setToolTip("Close Application")
@@ -182,6 +192,7 @@ class DesktopWidget(QWidget):
         layout.addWidget(self.btn_new)
         layout.addWidget(self.btn_settings)
         layout.addWidget(self.btn_minimize)
+        layout.addWidget(self.btn_maximize)
         layout.addWidget(self.btn_close)
 
         return frame
@@ -237,6 +248,9 @@ class DesktopWidget(QWidget):
         act_show = tray_menu.addAction("Show Task Widget")
         act_show.triggered.connect(self._show_widget)
 
+        self.act_tray_maximize = tray_menu.addAction("Maximize Window")
+        self.act_tray_maximize.triggered.connect(self._toggle_maximize_from_tray)
+
         act_new = tray_menu.addAction("Create New Goal")
         act_new.triggered.connect(self.open_goal_wizard)
 
@@ -270,15 +284,76 @@ class DesktopWidget(QWidget):
                 self._show_widget()
 
     # ---------------------------------------------------------
-    # Drag & Position Persistence
+    # Maximize / Restore & Drag Persistence
     # ---------------------------------------------------------
-    def mousePressEvent(self, event):
+    def _set_maximized_chrome(self, maximized: bool):
+        """Updates margins, shadow, corners, and icons for maximized vs normal state."""
+        if maximized:
+            self.outer_layout.setContentsMargins(0, 0, 0, 0)
+            self.shadow.setEnabled(False)
+            self.btn_maximize.setText("🗗")
+            self.btn_maximize.setToolTip("Restore Down")
+            self.act_tray_maximize.setText("Restore Window Size")
+        else:
+            self.outer_layout.setContentsMargins(12, 12, 12, 12)
+            self.shadow.setEnabled(True)
+            self.btn_maximize.setText("🗖")
+            self.btn_maximize.setToolTip("Maximize")
+            self.act_tray_maximize.setText("Maximize Window")
+
+        for w in (self.root_card, self.title_bar):
+            w.setProperty("isMaxView", maximized)
+            w.style().unpolish(w)
+            w.style().polish(w)
+            w.update()
+
+    def _apply_maximized_geometry(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            self.setGeometry(screen.availableGeometry())
+
+    def toggle_maximize(self):
+        """Toggles between normal widget geometry and full available screen area."""
+        if self._is_maximized:
+            self._is_maximized = False
+            self._set_maximized_chrome(False)
+            if self._normal_geometry is not None:
+                self.setGeometry(self._normal_geometry)
+            else:
+                self.resize(DEFAULT_WIDGET_WIDTH, DEFAULT_WIDGET_HEIGHT)
+                self._restore_position()
+        else:
+            self._normal_geometry = self.geometry()
+            self._is_maximized = True
+            self._drag_position = None
+            self._set_maximized_chrome(True)
+            self._apply_maximized_geometry()
+
+    def _toggle_maximize_from_tray(self):
+        if not self.isVisible():
+            self._show_widget()
+        self.toggle_maximize()
+
+    def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            pos_in_card = self.root_card.mapFrom(self, event.position().toPoint())
+            if self.title_bar.geometry().contains(pos_in_card):
+                self.toggle_maximize()
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and not self._is_maximized:
             self._drag_position = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event):
-        if event.buttons() == Qt.MouseButton.LeftButton and self._drag_position is not None:
+        if (
+            not self._is_maximized
+            and event.buttons() == Qt.MouseButton.LeftButton
+            and self._drag_position is not None
+        ):
             new_pos = event.globalPosition().toPoint() - self._drag_position
             self.move(new_pos)
             event.accept()
@@ -286,9 +361,10 @@ class DesktopWidget(QWidget):
     def mouseReleaseEvent(self, event):
         if self._drag_position is not None:
             self._drag_position = None
-            pos = self.pos()
-            self.db.set_setting("window_pos_x", str(pos.x()))
-            self.db.set_setting("window_pos_y", str(pos.y()))
+            if not self._is_maximized:
+                pos = self.pos()
+                self.db.set_setting("window_pos_x", str(pos.x()))
+                self.db.set_setting("window_pos_y", str(pos.y()))
             event.accept()
 
     def _restore_position(self):
@@ -503,7 +579,11 @@ class DesktopWidget(QWidget):
     def _apply_settings_update(self):
         self._init_window_flags()
         self.show()
-        self._restore_position()
+        if self._is_maximized:
+            self._set_maximized_chrome(True)
+            self._apply_maximized_geometry()
+        else:
+            self._restore_position()
         self.reload_data()
 
     def _confirm_exit(self):
